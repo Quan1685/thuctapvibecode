@@ -1,0 +1,54 @@
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: booking_db
+    environment:
+      POSTGRES_USER: ${DB_USER:-odoo18}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-123456}
+      POSTGRES_DB: ${DB_NAME:-booking_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - booking_network
+
+  redis:
+    image: redis:alpine
+    container_name: booking_redis
+    ports:
+      - "6379:6379"
+    networks:
+      - booking_network
+
+  backend:
+    build: ./backend
+    container_name: booking_backend
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-odoo18}:${DB_PASSWORD:-123456}@db:5432/${DB_NAME:-booking_db}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    # ports:
+    #   - "8000:8000"
+    depends_on:
+      - db
+      - redis
+    networks:
+      - booking_network
+
+  frontend:
+    build: ./frontend
+    container_name: booking_frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - booking_network
+
+networks:
+  booking_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
