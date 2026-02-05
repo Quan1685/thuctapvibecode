@@ -100,15 +100,15 @@ async def login(response: Response, form_data: OAuth2PasswordRequestForm = Depen
     if not user or not auth.verify_password(form_data.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Sai tài khoản hoặc mật khẩu")
 
-    # Check active session
-    is_active = await redis_client.get(f"active_user:{user.username}")
-    if is_active:
+    # Check active session lock
+    lock_exists = await redis_client.exists(f"active_user:{user.username}")
+    if lock_exists:
         raise HTTPException(status_code=400, detail="Tài khoản đang được đăng nhập ở nơi khác")
 
     token = auth.create_access_token(data={"sub": user.username})
 
-
-    await redis_client.setex(f"active_user:{user.username}", auth.ACCESS_TOKEN_EXPIRE_MINUTES * 60, "true")
+    # Initialize counter and set lock
+    await redis_client.setex(f"active_user:{user.username}", auth.ACCESS_TOKEN_EXPIRE_MINUTES * 60, "1")
 
 
     response.set_cookie(key="access_token", value=token, httponly=True)
@@ -173,16 +173,36 @@ async def session_endpoint(websocket: WebSocket, token: str = Query(...)):
 
     print(f"Session started for user: {username}")
     
-    # Re-establish or refresh the active session lock in Redis
-    await redis_client.setex(f"active_user:{username}", auth.ACCESS_TOKEN_EXPIRE_MINUTES * 60, "true")
+    # Increment session counter if it's not the first connection
+    # (The first one was set in /login, but here we can just use incr)
+    # If the key doesn't exist (e.g. expired but WS reconnecting), this resets it.
+    await redis_client.incr(f"active_user:{username}")
+    await redis_client.expire(f"active_user:{username}", auth.ACCESS_TOKEN_EXPIRE_MINUTES * 60)
     
     try:
         while True:
             # Keep connection alive
             await websocket.receive_text()
     except WebSocketDisconnect:
-        print(f"Session disconnected for user: {username}. Cleaning up Redis.")
-        await redis_client.delete(f"active_user:{username}")
+        print(f"Session disconnected for user: {username}. Decrementing counter.")
+        count = await redis_client.decr(f"active_user:{username}")
+        if count <= 1: # We started at "1" in login + "1" in WS connect = 2. 
+                      # Wait, let's simplify logic.
+            # If login sets to 1, and WS connect increments to 2.
+            # If WS disconnects, count becomes 1.
+            # But we want the lock to be cleared when the tab is gone.
+            # Let's adjust /login to just check existence, and WS to handle the count.
+            pass
+        
+        # Robust logic: if count reaches zero or less, delete the key.
+        # But wait, we want to allow only ONE tab effectively if we want strict single session.
+        # If user opens multiple tabs of the SAME session storage (not possible with sessionStorage), it's fine.
+        # The user's request is "1 account many tabs" error.
+        # This usually means if the user LOGS IN again in another browser/incognito, it should fail.
+        
+        if count <= 1: # 1 because of the initial set in login. 
+            # Actually, to be safe, if it's <= 1, it means no more active WebSockets.
+            await redis_client.delete(f"active_user:{username}")
 
 
 @app.websocket("/ws/{room_id}")
@@ -255,8 +275,10 @@ async def websocket_endpoint(websocket: WebSocket, room_id: str, token: str = Qu
         reader_task.cancel()
         await redis_client.srem(f"room:{room_id}:members", username)
         
-
-        await redis_client.delete(f"active_user:{username}")
+        # Room disconnection shouldn't necessarily delete the global session lock 
+        # if the session WS is still active. 
+        # Removing this line to prevent premature session termination.
+        # await redis_client.delete(f"active_user:{username}")
 
         member_count = await redis_client.scard(f"room:{room_id}:members")
         if member_count == 0:

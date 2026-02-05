@@ -3,16 +3,16 @@ import { LogIn, UserPlus, LogOut, Home, Key, DoorOpen, Send, User as UserIcon, M
 import { api, getWsUrl } from './api';
 
 function App() {
-  const [token, setToken] = useState(localStorage.getItem('token'));
+  const [token, setToken] = useState(sessionStorage.getItem('token'));
   const [user, setUser] = useState(() => {
     try {
-      const saved = localStorage.getItem('user');
+      const saved = sessionStorage.getItem('user');
       return saved ? JSON.parse(saved) : null;
     } catch {
       return null;
     }
   });
-  const [view, setView] = useState(localStorage.getItem('token') ? 'dashboard' : 'auth'); // auth, dashboard, room
+  const [view, setView] = useState(sessionStorage.getItem('token') ? 'dashboard' : 'auth'); // auth, dashboard, room
   const [isRegistering, setIsRegistering] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -36,11 +36,17 @@ function App() {
   // Auto-login or session setup
   useEffect(() => {
     if (token && !sessionWs.current) {
-      // Re-establish session WS for cleanup if token exists
       setupSessionWs(token);
-      // We don't have user info yet, but for this simple app we can extract it from token or just wait for login
-      // A real app would fetch /me
     }
+
+    const handleBeforeUnload = () => {
+      // Promptly close WebSockets to trigger backend cleanup
+      if (sessionWs.current) sessionWs.current.close();
+      if (roomWs.current) roomWs.current.close();
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [token]);
 
   const setupSessionWs = (t) => {
@@ -48,7 +54,9 @@ function App() {
     const ws = new WebSocket(getWsUrl(`/session?token=${t}`));
     ws.onclose = (e) => {
       console.log("Session WS closed", e.code);
-      if (e.code === 1008) { // Policy Violation / Auth Error
+      // If closed with status 1008 (Policy Violation) or if the connection was lost
+      // and we are NOT in the middle of a page unload, we should log out.
+      if (e.code === 1008 || e.code === 1001) {
         handleLogout();
       }
     };
@@ -67,10 +75,10 @@ function App() {
       } else {
         const data = await api.login(username, password);
         setToken(data.access_token);
-        localStorage.setItem('token', data.access_token);
+        sessionStorage.setItem('token', data.access_token);
         const userData = { username };
         setUser(userData);
-        localStorage.setItem('user', JSON.stringify(userData));
+        sessionStorage.setItem('user', JSON.stringify(userData));
         setView('dashboard');
         setupSessionWs(data.access_token);
       }
@@ -87,8 +95,8 @@ function App() {
     } catch (err) {
       console.error(err);
     } finally {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+      sessionStorage.removeItem('token');
+      sessionStorage.removeItem('user');
       setToken(null);
       setUser(null);
       setView('auth');
