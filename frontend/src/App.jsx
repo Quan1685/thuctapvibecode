@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { LogIn, UserPlus, LogOut, Home, Key, DoorOpen, Send, User as UserIcon, Music } from 'lucide-react';
+import { LogIn, User, LogOut, Home, Key, DoorOpen, Send, User as UserIcon, Music } from 'lucide-react';
 import { api, getWsUrl } from './api';
 
 function App() {
@@ -209,7 +209,7 @@ function App() {
               </div>
               {error && <p style={{ color: '#ef4444', marginBottom: '1rem', fontSize: '0.875rem' }}>{error}</p>}
               <button className="btn btn-primary" style={{ width: '100%' }} disabled={loading}>
-                {isRegistering ? <UserPlus size={20} /> : <LogIn size={20} />}
+                {isRegistering ? <User size={20} /> : <LogIn size={20} />}
                 {isRegistering ? 'Đăng ký' : 'Đăng nhập'}
               </button>
             </form>
