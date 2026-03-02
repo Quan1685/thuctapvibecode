@@ -39,9 +39,20 @@ services:
   frontend:
     build: ./frontend
     container_name: booking_frontend
+    depends_on:
+      - backend
+    networks:
+      - booking_network
+
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    container_name: booking_nginx
     ports:
       - "80:80"
     depends_on:
+      - frontend
       - backend
     networks:
       - booking_network
